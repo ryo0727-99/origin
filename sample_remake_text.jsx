@@ -5,6 +5,7 @@
     var imgFolder = "C:/ws/sample_adobe/sample_image/";
     var txtFolder = "C:/ws/sample_adobe/sample_text/";
     var audioFolder = "C:/ws/sample_adobe/sample_audio/";
+    var pythonScript = "C:/ws/sample_adobe/gtts_generator.py"; // gTTSスクリプトのパス
     var compName = "AutoShow";
     var compW = 1920;
     var compH = 1080;
@@ -40,35 +41,24 @@
         return content;
     }
 
-    // ======== テキスト前処理関数 ========
-    function preprocessText(text) {
-        // 改行を削除
-        text = text.replace(/\r\n/g, " ").replace(/\n/g, " ").replace(/\r/g, " ");
-        
-        // 連続するスペースを単一スペースに変換
-        text = text.replace(/\s+/g, " ");
-        
-        // 先頭と末尾の空白を削除
-        text = text.replace(/^\s+|\s+$/g, "");
-        
-        // VBScriptで問題となる可能性のある文字をエスケープ
-        text = text.replace(/"/g, '""');
-        text = text.replace(/\\/g, "\\\\");
-        
-        // 長すぎるテキストは分割（SAPI制限回避）
-        if (text.length > 1000) {
-            text = text.substring(0, 1000) + "...";
+    // ======== Python環境検証関数 ========
+    function getPythonCommand() {
+        try {
+            system.callSystem("python --version");
+            return "python";
+        } catch (e) {
+            try {
+                system.callSystem("python3 --version");
+                return "python3";
+            } catch (e2) {
+                throw new Error("Pythonが見つかりません");
+            }
         }
-        
-        return text;
     }
 
-    // ======== 音声合成関数（改良版） ========
-    function generateSpeech(text, outputPath, voiceSpeed) {
-        voiceSpeed = voiceSpeed || 0; // -10 (遅い) ～ 10 (速い)
-        
-        // テキストを前処理
-        var processedText = preprocessText(text);
+    // ======== gTTSを使用した音声合成関数 ========
+    function generateSpeechGTTS(textFilePath, outputPath, language) {
+        language = language || 'ja'; // デフォルトは日本語
         
         // 出力フォルダが存在しない場合は作成
         var outputFile = File(outputPath);
@@ -82,69 +72,37 @@
             outputFile.remove();
         }
         
-        // Windows形式のパスに変換
-        var windowsPath = outputPath.replace(/\//g, "\\");
-        
-        // VBScriptをより安全に構築
-        var vbsScript = [
-            'On Error Resume Next',
-            'Set sapi = CreateObject("SAPI.SpVoice")',
-            'If Err.Number <> 0 Then',
-            '    WScript.Echo "SAPI初期化エラー: " & Err.Description',
-            '    WScript.Quit 1',
-            'End If',
-            '',
-            'Set file = CreateObject("SAPI.SpFileStream")',
-            'If Err.Number <> 0 Then',
-            '    WScript.Echo "ファイルストリーム作成エラー: " & Err.Description',
-            '    WScript.Quit 1',
-            'End If',
-            '',
-            'file.Open "' + windowsPath + '", 3',
-            'If Err.Number <> 0 Then',
-            '    WScript.Echo "ファイルオープンエラー: " & Err.Description',
-            '    WScript.Quit 1',
-            'End If',
-            '',
-            'Set sapi.AudioOutputStream = file',
-            'sapi.Rate = ' + voiceSpeed,
-            '',
-            '\'日本語音声エンジンを設定',
-            'For Each voice In sapi.GetVoices()',
-            '    If InStr(voice.GetDescription(), "Japanese") > 0 Or InStr(voice.GetDescription(), "日本語") > 0 Then',
-            '        Set sapi.Voice = voice',
-            '        Exit For',
-            '    End If',
-            'Next',
-            '',
-            'sapi.Speak "' + processedText + '"',
-            'If Err.Number <> 0 Then',
-            '    WScript.Echo "音声生成エラー: " & Err.Description',
-            '    file.Close',
-            '    WScript.Quit 1',
-            'End If',
-            '',
-            'file.Close',
-            'WScript.Echo "音声生成完了"'
-        ].join('\n');
-        
-        var tempVbs = File(Folder.temp.fsName + "/tts_temp.vbs");
-        tempVbs.open("w");
-        tempVbs.write(vbsScript);
-        tempVbs.close();
+        // Pythonスクリプトの存在確認
+        var scriptFile = File(pythonScript);
+        if (!scriptFile.exists) {
+            throw new Error("gTTSスクリプトが見つかりません: " + pythonScript);
+        }
         
         try {
+            // Python環境の確認
+            var pythonCmd = getPythonCommand();
+            
+            // Pythonスクリプト実行
+            var command = pythonCmd + ' "' + pythonScript + '" "' + textFilePath + '" "' + outputPath + '" --language ' + language;
+            
             // コマンド実行
-            var result = system.callSystem('cscript //nologo "' + tempVbs.fsName + '"');
+            var result = system.callSystem(command);
             
-            // しばらく待機（音声ファイル生成完了を待つ）
-            $.sleep(1000);
-            
-            tempVbs.remove();
+            // 音声ファイル生成完了を待機
+            var maxWaitTime = 30; // 最大30秒待機
+            var waitCount = 0;
+            while (waitCount < maxWaitTime) {
+                $.sleep(1000);
+                waitCount++;
+                
+                if (outputFile.exists && outputFile.length > 0) {
+                    break;
+                }
+            }
             
             // 音声ファイルが実際に作成されたか確認
             if (!outputFile.exists) {
-                throw new Error("音声ファイルが作成されませんでした");
+                throw new Error("音声ファイルが作成されませんでした（タイムアウト）");
             }
             
             // ファイルサイズをチェック（0バイトの場合はエラー）
@@ -155,10 +113,11 @@
             
             return true;
         } catch (e) {
-            if (tempVbs.exists) tempVbs.remove();
-            throw new Error("音声生成エラー: " + e.message);
+            throw new Error("gTTS音声生成エラー: " + e.message);
         }
     }
+
+
 
     // ======== 各ペアを配置 ========
     var currentTime = 0; // 現在の開始時間を追跡
@@ -167,7 +126,7 @@
         var indexStr = (i <= 5) ? ("0" + i) : String(i);
         var imgPath = imgFolder + indexStr + ".JPG";
         var txtPath = txtFolder + indexStr + ".txt";
-        var audioPath = audioFolder + indexStr + ".wav";
+        var audioPath = audioFolder + indexStr + ".mp3"; // gTTSはMP3で出力
 
         try {
             // === テキスト読み込み ===
@@ -181,11 +140,10 @@
             var audioFootage = null;
 
             try {
-                alert("音声を生成中... (" + indexStr + ")");
-                generateSpeech(textContent, audioPath, 0);
+                alert("gTTSで音声を生成中... (" + indexStr + ")\n※インターネット接続が必要です");
                 
-                // 音声ファイル生成完了を待機
-                $.sleep(1000);
+                // gTTSで音声生成
+                generateSpeechGTTS(txtPath, audioPath, 'ja');
                 
                 // 音声ファイルをインポートして長さを取得
                 var audioFile = File(audioPath);
@@ -197,12 +155,12 @@
                     var audioDuration = audioFootage.duration;
                     actualDuration = Math.max(audioDuration, defaultPerDuration);
                     
-                    alert("✅ 音声長さ: " + audioDuration.toFixed(2) + "秒 → セグメント長さ: " + actualDuration.toFixed(2) + "秒");
+                    alert("✅ 音声生成完了 [gTTS]\n長さ: " + audioDuration.toFixed(2) + "秒 → セグメント長さ: " + actualDuration.toFixed(2) + "秒");
                 } else {
                     alert("⚠️ 音声ファイルが見つからないか空です。デフォルト時間を使用: " + audioPath);
                 }
             } catch (audioErr) {
-                alert("⚠️ 音声生成エラー (" + indexStr + "): " + audioErr.message + "\nデフォルト時間を使用");
+                alert("⚠️ gTTS音声生成に失敗 (" + indexStr + "): " + audioErr.message + "\nデフォルト時間を使用");
             }
 
             // セグメント長さを記録
@@ -258,7 +216,7 @@
                 audioLayer.startTime = currentTime;
                 audioLayer.outPoint = currentTime + audioFootage.duration; // 音声本来の長さで再生
                 
-                alert("✅ 音声追加完了: " + indexStr + ".wav (長さ: " + audioFootage.duration.toFixed(2) + "秒)");
+                alert("✅ 音声追加完了: " + indexStr + ".mp3 (長さ: " + audioFootage.duration.toFixed(2) + "秒)");
             }
 
             // 次のセグメントの開始時間を更新
