@@ -1,0 +1,19 @@
+{
+    "version": "0.2.0",
+    "configurations": [
+        {
+            "type": "extendscript-debug",
+            "request": "attach",
+            "name": "Attach-AE25",
+            "engineName": "main",
+            "hostAppSpecifier": "aftereffects-25.0",
+        },
+        {
+            "type": "extendscript-debug",
+            "request": "launch",
+            "name": "Launch-AE25",
+            "engineName": "main",
+            "hostAppSpecifier": "aftereffects-25.0",
+        },
+    ]
+}
