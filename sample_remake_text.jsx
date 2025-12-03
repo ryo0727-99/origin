@@ -41,21 +41,6 @@
         return content;
     }
 
-    // ======== Python環境検証関数 ========
-    function getPythonCommand() {
-        try {
-            system.callSystem("python --version");
-            return "python";
-        } catch (e) {
-            try {
-                system.callSystem("python3 --version");
-                return "python3";
-            } catch (e2) {
-                throw new Error("Pythonが見つかりません");
-            }
-        }
-    }
-
     // ======== gTTSを使用した音声合成関数 ========
     function generateSpeechGTTS(textFilePath, outputPath, language) {
         language = language || 'ja'; // デフォルトは日本語
@@ -79,30 +64,56 @@
         }
         
         try {
-            // Python環境の確認
-            var pythonCmd = getPythonCommand();
+            // Pythonスクリプト実行（python環境はある前提）
+            var command = 'python "' + pythonScript + '" "' + textFilePath + '" "' + outputPath + '" --language ' + language;
             
-            // Pythonスクリプト実行
-            var command = pythonCmd + ' "' + pythonScript + '" "' + textFilePath + '" "' + outputPath + '" --language ' + language;
+            // デバッグ: 実行コマンドを表示
+            alert("実行するコマンド:\n" + command);
+            
+            // デバッグ: ファイル存在確認
+            alert("テキストファイル存在確認: " + File(textFilePath).exists + "\nPythonスクリプト存在確認: " + File(pythonScript).exists);
             
             // コマンド実行
+            alert("Pythonスクリプトを実行します...");
             var result = system.callSystem(command);
+            alert("コマンド実行結果: " + result);
             
-            // 音声ファイル生成完了を待機
-            var maxWaitTime = 30; // 最大30秒待機
+            // 音声ファイル生成完了を待機（延長版）
+            var maxWaitTime = 90; // 最大90秒待機（3倍に延長）
             var waitCount = 0;
+            var checkInterval = 2; // 2秒間隔でチェック
+            
+            alert("音声ファイル生成を待機中... (最大" + maxWaitTime + "秒)");
+            
             while (waitCount < maxWaitTime) {
-                $.sleep(1000);
-                waitCount++;
+                $.sleep(checkInterval * 1000);
+                waitCount += checkInterval;
                 
-                if (outputFile.exists && outputFile.length > 0) {
-                    break;
+                // デバッグ: 30秒ごとに状況を報告
+                if (waitCount % 30 === 0) {
+                    var fileExists = outputFile.exists;
+                    var fileSize = fileExists ? outputFile.length : 0;
+                    alert("待機中... " + waitCount + "/" + maxWaitTime + "秒\nファイル存在: " + fileExists + "\nファイルサイズ: " + fileSize + " bytes");
+                }
+                
+                // ファイル存在とサイズチェック
+                if (outputFile.exists) {
+                    alert("音声ファイル検出! サイズ確認中...");
+                    // ファイルが存在したらさらに2秒待って書き込み完了を確認
+                    $.sleep(2000);
+                    
+                    if (outputFile.length > 0) {
+                        alert("音声ファイル生成完了: " + outputFile.length + " bytes");
+                        break;
+                    } else {
+                        alert("ファイルは存在しますが、サイズが0バイトです。書き込み中...");
+                    }
                 }
             }
             
             // 音声ファイルが実際に作成されたか確認
             if (!outputFile.exists) {
-                throw new Error("音声ファイルが作成されませんでした（タイムアウト）");
+                throw new Error("音声ファイルが作成されませんでした（タイムアウト: " + maxWaitTime + "秒）");
             }
             
             // ファイルサイズをチェック（0バイトの場合はエラー）
@@ -116,8 +127,6 @@
             throw new Error("gTTS音声生成エラー: " + e.message);
         }
     }
-
-
 
     // ======== 各ペアを配置 ========
     var currentTime = 0; // 現在の開始時間を追跡
@@ -140,7 +149,7 @@
             var audioFootage = null;
 
             try {
-                alert("gTTSで音声を生成中... (" + indexStr + ")\n※インターネット接続が必要です");
+                alert("gTTSで音声を生成中... (" + indexStr + ")\n※インターネット接続が必要です\n※生成には時間がかかる場合があります");
                 
                 // gTTSで音声生成
                 generateSpeechGTTS(txtPath, audioPath, 'ja');
@@ -148,6 +157,9 @@
                 // 音声ファイルをインポートして長さを取得
                 var audioFile = File(audioPath);
                 if (audioFile.exists && audioFile.length > 0) {
+                    // インポート前に少し待機
+                    $.sleep(1000);
+                    
                     var audioIO = new ImportOptions(audioFile);
                     audioFootage = app.project.importFile(audioIO);
                     
@@ -160,7 +172,7 @@
                     alert("⚠️ 音声ファイルが見つからないか空です。デフォルト時間を使用: " + audioPath);
                 }
             } catch (audioErr) {
-                alert("⚠️ gTTS音声生成に失敗 (" + indexStr + "): " + audioErr.message + "\nデフォルト時間を使用");
+                alert("⚠️ gTTS音声生成に失敗 (" + indexStr + "): " + audioErr.message + "\nデフォルト時間を使用\n※Python環境やインターネット接続を確認してください");
             }
 
             // セグメント長さを記録

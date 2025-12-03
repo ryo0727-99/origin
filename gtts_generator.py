@@ -20,6 +20,7 @@ import sys
 import os
 import argparse
 import logging
+import tempfile
 from pathlib import Path
 from typing import Optional
 
@@ -29,12 +30,17 @@ try:
 except ImportError:
     GTTS_AVAILABLE = False
 
+# ログファイルを一時ディレクトリに配置
+log_dir = Path(tempfile.gettempdir()) / "gtts_generator"
+log_dir.mkdir(exist_ok=True)
+log_file = log_dir / "gtts_generator.log"
+
 # ログ設定
 logging.basicConfig(
     level=logging.INFO,
     format='%(asctime)s - %(levelname)s - %(message)s',
     handlers=[
-        logging.FileHandler('gtts_generator.log', encoding='utf-8'),
+        logging.FileHandler(log_file, encoding='utf-8'),
         logging.StreamHandler(sys.stdout)
     ]
 )
@@ -129,9 +135,13 @@ class GTTSGenerator:
         """
         if not GTTS_AVAILABLE:
             logger.error("gTTSライブラリがインストールされていません。'pip install gtts' を実行してください。")
+            print("ERROR: gTTS not available")
             return False
         
         try:
+            # 現在の作業ディレクトリをログ出力（デバッグ用）
+            logger.info(f"現在の作業ディレクトリ: {os.getcwd()}")
+            
             # 出力ディレクトリを作成
             output_dir = Path(output_path).parent
             output_dir.mkdir(parents=True, exist_ok=True)
@@ -150,24 +160,29 @@ class GTTSGenerator:
             tts = gTTS(text=processed_text, lang=self.language, slow=False)
             
             # 音声ファイルを保存
+            logger.info(f"音声ファイルを保存中: {output_path}")
             tts.save(output_path)
             
             # ファイル確認
             if not Path(output_path).exists():
                 logger.error("音声ファイルが作成されませんでした")
+                print("ERROR: Audio file not created")
                 return False
             
             file_size = Path(output_path).stat().st_size
             if file_size == 0:
                 logger.error("音声ファイルが空です")
                 Path(output_path).unlink()
+                print("ERROR: Audio file is empty")
                 return False
             
             logger.info(f"音声生成完了: {output_path} ({file_size} bytes)")
+            print(f"SUCCESS: Generated {file_size} bytes")
             return True
             
         except Exception as e:
             logger.error(f"音声生成エラー: {str(e)}")
+            print(f"ERROR: {str(e)}")
             return False
     
     def generate_from_file(self, text_file_path: str, output_path: str) -> bool:
@@ -182,6 +197,10 @@ class GTTSGenerator:
             成功した場合True、失敗した場合False
         """
         try:
+            # 引数の絶対パスを確認
+            logger.info(f"テキストファイルパス: {os.path.abspath(text_file_path)}")
+            logger.info(f"出力パス: {os.path.abspath(output_path)}")
+            
             # テキストファイル読み込み
             text = self.read_text_file(text_file_path)
             
@@ -190,6 +209,7 @@ class GTTSGenerator:
             
         except Exception as e:
             logger.error(f"処理エラー: {str(e)}")
+            print(f"ERROR: {str(e)}")
             return False
 
 def main():
@@ -233,7 +253,16 @@ def main():
     if args.verbose:
         logging.getLogger().setLevel(logging.DEBUG)
     
+    # スタートアップ情報を出力
+    print(f"GTTS_GENERATOR_START")
+    print(f"Arguments: {sys.argv}")
+    print(f"Working Directory: {os.getcwd()}")
+    print(f"Log File: {log_file}")
+    
     # 引数確認
+    logger.info(f"=== gTTS Generator 開始 ===")
+    logger.info(f"Python version: {sys.version}")
+    logger.info(f"gTTS available: {GTTS_AVAILABLE}")
     logger.info(f"テキストファイル: {args.text_file}")
     logger.info(f"出力ファイル: {args.output_file}")
     logger.info(f"言語: {args.language}")
@@ -243,10 +272,12 @@ def main():
     success = generator.generate_from_file(args.text_file, args.output_file)
     
     if success:
-        print("SUCCESS")
+        print("GTTS_GENERATOR_SUCCESS")
+        logger.info("=== gTTS Generator 完了（成功） ===")
         sys.exit(0)
     else:
-        print("FAILED")
+        print("GTTS_GENERATOR_FAILED")
+        logger.info("=== gTTS Generator 完了（失敗） ===")
         sys.exit(1)
 
 if __name__ == "__main__":
